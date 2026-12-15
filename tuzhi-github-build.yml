@@ -1,0 +1,252 @@
+name: TuZhi GitHub Build
+run-name: TuZhi Build ${{ inputs.build_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: TuZhi build id
+        required: true
+        type: string
+      release_id:
+        description: Draft release id containing project.zip
+        required: true
+        type: string
+      asset_name:
+        description: Project ZIP asset name
+        required: true
+        type: string
+      config_json:
+        description: TuZhi build configuration JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tuzhi-github-build-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download project ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          asset_id=$(gh api "repos/${{ github.repository }}/releases/${RELEASE_ID}/assets" --jq ".[] | select(.name == \"${ASSET_NAME}\") | .id" | head -n 1)
+          test -n "$asset_id"
+          gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/${asset_id}" > "$RUNNER_TEMP/project.zip"
+          ls -lh "$RUNNER_TEMP/project.zip"
+
+      - name: Upload project ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuzhi-input-${{ inputs.build_id }}
+          path: ${{ runner.temp }}/project.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout TuZhi workflow
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Save build config
+        env:
+          CONFIG_JSON: ${{ inputs.config_json }}
+        run: |
+          python3 - <<'PY'
+          import os
+          open(os.path.join(os.environ["RUNNER_TEMP"], "tuzhi-config.json"), "w", encoding="utf-8").write(os.environ["CONFIG_JSON"])
+          PY
+
+      - name: Download project ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tuzhi-input-${{ inputs.build_id }}
+          path: ${{ runner.temp }}/tuzhi-input
+
+      - name: Move project ZIP
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/tuzhi-input/project.zip" "$RUNNER_TEMP/project.zip"
+          ls -lh "$RUNNER_TEMP/project.zip"
+
+      - name: Extract project ZIP safely
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          src = os.path.join(os.environ["RUNNER_TEMP"], "project.zip")
+          dest = os.path.join(os.environ["RUNNER_TEMP"], "tuzhi-project")
+          os.makedirs(dest, exist_ok=True)
+          root = pathlib.Path(dest).resolve()
+          with zipfile.ZipFile(src) as z:
+              for info in z.infolist():
+                  name = info.filename.replace("\\", "/")
+                  parts = pathlib.PurePosixPath(name).parts
+                  if name.startswith("/") or ".." in parts:
+                      raise SystemExit("Unsafe ZIP entry: " + name)
+                  if info.is_dir():
+                      continue
+                  target = (root / name).resolve()
+                  if root not in target.parents and target != root:
+                      raise SystemExit("Unsafe ZIP path: " + name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(info) as source, open(target, "wb") as output:
+                      output.write(source.read())
+          print("Extracted to", dest)
+          PY
+
+      - name: Detect project preset
+        id: detect
+        run: |
+          python3 .github/tuzhi/tuzhi_build.py detect --config "$RUNNER_TEMP/tuzhi-config.json" --root "$RUNNER_TEMP/tuzhi-project"
+
+      - name: Apply app name and version
+        run: |
+          python3 .github/tuzhi/tuzhi_build.py metadata --config "$RUNNER_TEMP/tuzhi-config.json" --root "$RUNNER_TEMP/tuzhi-project"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android Gradle project
+        if: steps.detect.outputs.preset == 'android_gradle'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        env:
+          VARIANT: ${{ steps.detect.outputs.variant }}
+        run: |
+          set -euo pipefail
+          TASK=assembleDebug
+          if [ "$VARIANT" = "RELEASE" ]; then TASK=assembleRelease; fi
+          if [ -f gradlew ]; then chmod +x gradlew; ./gradlew "$TASK" --no-daemon --stacktrace; else gradle "$TASK" --no-daemon --stacktrace; fi
+
+      - name: Set up Flutter
+        if: steps.detect.outputs.preset == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Flutter project
+        if: steps.detect.outputs.preset == 'flutter'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        env:
+          VARIANT: ${{ steps.detect.outputs.variant }}
+        run: |
+          set -euo pipefail
+          flutter pub get
+          FLAG=--debug
+          if [ "$VARIANT" = "RELEASE" ]; then FLAG=--release; fi
+          flutter build apk "$FLAG"
+
+      - name: Set up Node.js
+        if: steps.detect.outputs.preset == 'react_native'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build React Native project
+        if: steps.detect.outputs.preset == 'react_native'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        env:
+          VARIANT: ${{ steps.detect.outputs.variant }}
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          cd android
+          TASK=assembleDebug
+          if [ "$VARIANT" = "RELEASE" ]; then TASK=assembleRelease; fi
+          if [ -f gradlew ]; then chmod +x gradlew; ./gradlew "$TASK" --no-daemon --stacktrace; else gradle "$TASK" --no-daemon --stacktrace; fi
+
+      - name: Set up Rust
+        if: steps.detect.outputs.preset == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust project
+        if: steps.detect.outputs.preset == 'rust'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          if ! command -v cargo-apk >/dev/null 2>&1; then cargo install cargo-apk --locked; fi
+          cargo apk build
+
+      - name: Run custom setup command
+        if: steps.detect.outputs.preset == 'custom'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        env:
+          CONFIG_FILE: ${{ runner.temp }}/tuzhi-config.json
+        run: |
+          set -euo pipefail
+          SETUP_COMMAND=$(python3 -c 'import json,os; print(json.load(open(os.environ["CONFIG_FILE"])).get("setup_command") or "")')
+          if [ -n "$SETUP_COMMAND" ]; then bash -lc "$SETUP_COMMAND"; fi
+
+      - name: Build custom project
+        if: steps.detect.outputs.preset == 'custom'
+        working-directory: ${{ steps.detect.outputs.workdir }}
+        env:
+          CONFIG_FILE: ${{ runner.temp }}/tuzhi-config.json
+        run: |
+          set -euo pipefail
+          BUILD_COMMAND=$(python3 -c 'import json,os; print(json.load(open(os.environ["CONFIG_FILE"])).get("build_command") or "")')
+          test -n "$BUILD_COMMAND"
+          bash -lc "$BUILD_COMMAND"
+
+      - name: Find APK
+        id: apk
+        env:
+          CONFIG_FILE: ${{ runner.temp }}/tuzhi-config.json
+          WORKDIR: ${{ steps.detect.outputs.workdir }}
+        run: |
+          set -euo pipefail
+          APK_GLOB=$(python3 -c 'import json,os; print(json.load(open(os.environ["CONFIG_FILE"])).get("apk_glob") or "**/*.apk")')
+          APK=$(python3 .github/tuzhi/tuzhi_build.py find-apk --root "$WORKDIR" --glob "$APK_GLOB")
+          mkdir -p "$RUNNER_TEMP/tuzhi-artifact"
+          cp "$APK" "$RUNNER_TEMP/tuzhi-artifact/tuzhi.apk"
+          echo "apk=$RUNNER_TEMP/tuzhi-artifact/tuzhi.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuzhi-apk-${{ inputs.build_id }}
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 7
+
+  cleanup:
+    needs: [prepare, build]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete temporary input release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          gh api -X DELETE "repos/${{ github.repository }}/releases/${RELEASE_ID}" || true
