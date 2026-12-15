@@ -1,5 +1,5 @@
 {
-  "name": "VoxPilot",
+  "name": "Vox",
   "description": "Custom-provider AI voice assistant for Android device & app control with per-app protection shield and smart conversation filtering.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

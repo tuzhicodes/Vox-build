@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.tuzhistudio.vox"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.voxpilot.k9m4px"
+    applicationId = "com.tuzhistudio.vox"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VoxPilot</string>
-    <string name="accessibility_service_label">VoxPilot Device Controller</string>
-    <string name="accessibility_service_description">Allows VoxPilot to perform navigation, taps, typing, and scrolling only when you issue a direct voice or text command. Disabled apps in App Shield are strictly blocked from reading or control.</string>
+    <string name="app_name">Vox</string>
+    <string name="accessibility_service_label">Vox Device Controller</string>
+    <string name="accessibility_service_description">Allows Vox to perform navigation, taps, typing, and scrolling only when you issue a direct voice or text command. Disabled apps in App Shield are strictly blocked from reading or control.</string>
     <string name="nav_command">Command</string>
     <string name="nav_providers">Providers</string>
     <string name="nav_shield">App Shield</string>
