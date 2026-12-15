@@ -119,7 +119,7 @@ class MultiProviderAiClient {
         }
     }
 
-    private fun callProvider(
+    private suspend fun callProvider(
         config: AiProviderConfig,
         systemPrompt: String,
         userText: String
@@ -143,7 +143,7 @@ class MultiProviderAiClient {
         require(config.modelId.isNotBlank()) { "Model ID cannot be empty" }
     }
 
-    private fun callOpenAiCompatible(
+    private suspend fun callOpenAiCompatible(
         config: AiProviderConfig,
         systemPrompt: String,
         userText: String
@@ -176,7 +176,7 @@ class MultiProviderAiClient {
         return message["content"]?.toString() ?: throw IllegalStateException("Empty message content")
     }
 
-    private fun callGemini(
+    private suspend fun callGemini(
         config: AiProviderConfig,
         systemPrompt: String,
         userText: String
@@ -227,7 +227,7 @@ class MultiProviderAiClient {
         return firstPart["text"]?.toString() ?: throw IllegalStateException("Empty Gemini text")
     }
 
-    private fun callAnthropic(
+    private suspend fun callAnthropic(
         config: AiProviderConfig,
         systemPrompt: String,
         userText: String
@@ -258,7 +258,7 @@ class MultiProviderAiClient {
         return firstBlock["text"]?.toString() ?: throw IllegalStateException("Empty text block")
     }
 
-    private fun fetchOpenAiModels(config: AiProviderConfig): List<String> {
+    private suspend fun fetchOpenAiModels(config: AiProviderConfig): List<String> {
         val cleanBase = config.baseUrl.trimEnd('/')
         val primary = runCatching {
             val requestBuilder = Request.Builder()
@@ -297,7 +297,7 @@ class MultiProviderAiClient {
         return emptyList()
     }
 
-    private fun fetchGeminiModels(config: AiProviderConfig): List<String> {
+    private suspend fun fetchGeminiModels(config: AiProviderConfig): List<String> {
         val cleanBase = config.baseUrl.trimEnd('/')
         val requestBuilder = Request.Builder()
             .url("$cleanBase/models?pageSize=1000")
@@ -318,7 +318,7 @@ class MultiProviderAiClient {
         }
     }
 
-    private fun fetchAnthropicModels(config: AiProviderConfig): List<String> {
+    private suspend fun fetchAnthropicModels(config: AiProviderConfig): List<String> {
         val cleanBase = config.baseUrl.trimEnd('/')
         val request = Request.Builder()
             .url("$cleanBase/models?limit=1000")

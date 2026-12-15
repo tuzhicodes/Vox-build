@@ -5,7 +5,6 @@ import android.text.Html
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetAddress
@@ -79,7 +78,13 @@ class WebTools(
             try {
                 val safeUrl = validatePublicUrl(url)
                     ?: return@withContext Result.failure(IllegalArgumentException("Unsafe or invalid URL"))
-                val response = getFollowingSafeRedirects(safeUrl)
+                val request = Request.Builder()
+                    .url(safeUrl)
+                    .get()
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept-Language", "en-US,en;q=0.8")
+                    .build()
+                val response = getFollowingSafeRedirects(request)
                 if (response == null) {
                     return@withContext Result.failure(IllegalStateException("Could not fetch page"))
                 }
@@ -229,8 +234,8 @@ class WebTools(
         if (!abstractText.isNullOrBlank() && !abstractUrl.isNullOrBlank()) {
             results.add(
                 WebSearchResult(
-                    title = heading.ifBlank { abstractUrl },
-                    url = abstractUrl,
+                    title = heading.orEmpty().ifBlank { abstractUrl.orEmpty() },
+                    url = abstractUrl.orEmpty(),
                     snippet = abstractText.take(400)
                 )
             )
