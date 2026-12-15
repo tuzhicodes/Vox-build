@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VoxPilot</string>
+    <string name="accessibility_service_label">VoxPilot Device Controller</string>
+    <string name="accessibility_service_description">Allows VoxPilot to perform navigation, taps, typing, and scrolling only when you issue a direct voice or text command. Disabled apps in App Shield are strictly blocked from reading or control.</string>
+    <string name="nav_command">Command</string>
+    <string name="nav_providers">Providers</string>
+    <string name="nav_shield">App Shield</string>
+    <string name="nav_logs">Activity</string>
+    <string name="hero_banner_desc">Acoustic neural waveform banner</string>
+</resources>
