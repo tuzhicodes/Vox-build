@@ -132,6 +132,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.deleteProvider(id) }
     }
 
+    suspend fun fetchModels(config: AiProviderConfig): Result<List<String>> =
+        aiClient.fetchModels(config)
+
     fun testProvider(config: AiProviderConfig) {
         viewModelScope.launch {
             _providerTestState.value = ProviderTestState.Testing(config.id)

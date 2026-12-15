@@ -8,6 +8,7 @@ import com.tuzhistudio.vox.data.local.VoxPilotDatabase
 import com.tuzhistudio.vox.data.repository.VoxPilotRepository
 import com.tuzhistudio.vox.device.DeviceActionExecutor
 import com.tuzhistudio.vox.device.InstalledAppsManager
+import com.tuzhistudio.vox.web.WebTools
 
 class VoxPilotApplication : Application() {
 
@@ -26,6 +27,7 @@ class VoxPilotApplication : Application() {
     val installedAppsManager: InstalledAppsManager by lazy { InstalledAppsManager(this) }
     val aiClient: MultiProviderAiClient by lazy { MultiProviderAiClient() }
     val deviceActionExecutor: DeviceActionExecutor by lazy { DeviceActionExecutor(this) }
+    val webTools: WebTools by lazy { WebTools() }
 
     val agentController: VoxPilotAgentController by lazy {
         VoxPilotAgentController(
@@ -33,7 +35,8 @@ class VoxPilotApplication : Application() {
             repository = repository,
             aiClient = aiClient,
             executor = deviceActionExecutor,
-            appsManager = installedAppsManager
+            appsManager = installedAppsManager,
+            webTools = webTools
         )
     }
 }

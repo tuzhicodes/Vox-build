@@ -19,7 +19,7 @@ data class AssistantPreferences(
     val requireWakeWord: Boolean = false,
     val wakeWord: String = "Vox",
     val confirmBeforeAction: Boolean = false,
-    val speakResponses: Boolean = true,
+    val speakResponses: Boolean = false,
     val continuousHandsFree: Boolean = false,
     val voiceLocale: String = "en-IN"
 )
@@ -42,7 +42,7 @@ class SettingsDataStore(private val context: Context) {
             requireWakeWord = prefs[Keys.REQUIRE_WAKE_WORD] ?: false,
             wakeWord = prefs[Keys.WAKE_WORD] ?: "Vox",
             confirmBeforeAction = prefs[Keys.CONFIRM_BEFORE_ACTION] ?: false,
-            speakResponses = prefs[Keys.SPEAK_RESPONSES] ?: true,
+            speakResponses = prefs[Keys.SPEAK_RESPONSES] ?: false,
             continuousHandsFree = prefs[Keys.CONTINUOUS_HANDS_FREE] ?: false,
             voiceLocale = prefs[Keys.VOICE_LOCALE] ?: "en-IN"
         )

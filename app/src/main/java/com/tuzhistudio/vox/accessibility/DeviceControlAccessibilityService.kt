@@ -92,11 +92,11 @@ class DeviceControlAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.toFloat().coerceAtLeast(1f)
         val screenH = dm.heightPixels.toFloat().coerceAtLeast(1f)
-        collectReadableNodes(root, items, screenW, screenH, maxItems = 40)
+        collectReadableNodes(root, items, screenW, screenH, maxItems = 28)
         return ScreenSnapshot(
             packageName = pkg,
             isProtected = false,
-            summary = items.joinToString("\n")
+            summary = items.joinToString("\n").take(3600)
         )
     }
 
@@ -108,11 +108,11 @@ class DeviceControlAccessibilityService : AccessibilityService() {
         maxItems: Int,
         depth: Int = 0
     ) {
-        if (node == null || out.size >= maxItems || depth > 16) return
+        if (node == null || out.size >= maxItems || depth > 14) return
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val label = text.ifEmpty { desc }
-        if (label.isNotEmpty() && (node.isClickable || node.isEditable || label.length <= 55)) {
+        if (label.isNotEmpty() && (node.isClickable || node.isEditable || label.length <= 50)) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             val cx = ((rect.exactCenterX() / screenW) * 1000f).toInt().coerceIn(0, 1000)

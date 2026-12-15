@@ -315,7 +315,19 @@ fun VoxPilotAppShell(viewModel: MainViewModel = viewModel()) {
                                 },
                                 onActivateProvider = { viewModel.activateProvider(it) },
                                 onDeleteProvider = { viewModel.deleteProvider(it) },
-                                onTestProvider = { viewModel.testProvider(it) }
+                                onTestProvider = { viewModel.testProvider(it) },
+                                onFetchModels = { viewModel.fetchModels(it) },
+                                onChangeModel = { provider, model ->
+                                    viewModel.saveProvider(
+                                        id = provider.id,
+                                        name = provider.name,
+                                        format = provider.format,
+                                        baseUrl = provider.baseUrl,
+                                        apiKey = provider.apiKey,
+                                        modelId = model,
+                                        makeActive = provider.isActive
+                                    )
+                                }
                             )
                         }
                         composable(ROUTE_SHIELD) {

@@ -113,6 +113,26 @@ class VoiceEngine(
         }
     }
 
+    fun pauseListeningForCommand() {
+        continuousActive = false
+        mainHandler.post {
+            runCatching { speechRecognizer?.cancel() }
+            _state.update {
+                it.copy(isListening = false, rmsLevel = 0f, partialTranscript = "")
+            }
+        }
+    }
+
+    fun resumeListeningAfterCommand(localeTag: String, continuous: Boolean) {
+        if (!continuous) return
+        currentLocale = localeTag
+        continuousActive = true
+        _state.update { it.copy(isContinuousMode = true, errorMessage = null) }
+        mainHandler.postDelayed({
+            if (continuousActive && !_state.value.isSpeaking) startInternal()
+        }, 250)
+    }
+
     fun speak(text: String) {
         if (text.isBlank() || !ttsReady) return
         mainHandler.post {

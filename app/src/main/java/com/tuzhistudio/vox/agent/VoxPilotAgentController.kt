@@ -1,6 +1,7 @@
 package com.tuzhistudio.vox.agent
 
 import android.content.Context
+import android.os.SystemClock
 import com.tuzhistudio.vox.accessibility.DeviceControlAccessibilityService
 import com.tuzhistudio.vox.accessibility.HudTone
 import com.tuzhistudio.vox.ai.AiDecision
@@ -19,6 +20,7 @@ import com.tuzhistudio.vox.ui.LastCommandFeedback
 import com.tuzhistudio.vox.ui.PendingCommandConfirmation
 import com.tuzhistudio.vox.voice.VoiceEngine
 import com.tuzhistudio.vox.voice.VoiceUiState
+import com.tuzhistudio.vox.web.WebTools
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,13 +31,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class VoxPilotAgentController(
     private val appContext: Context,
     private val repository: VoxPilotRepository,
     private val aiClient: MultiProviderAiClient,
     private val executor: DeviceActionExecutor,
-    private val appsManager: InstalledAppsManager
+    private val appsManager: InstalledAppsManager,
+    private val webTools: WebTools
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activeCommandJob: Job? = null
@@ -80,7 +85,7 @@ class VoxPilotAgentController(
                 when {
                     vs.isListening && vs.partialTranscript.isNotBlank() -> {
                         service.updateLiveHud(
-                            title = "VoxPilot • Listening",
+                            title = "Vox • Listening",
                             subtitle = "\"${vs.partialTranscript}\"",
                             tone = HudTone.LISTENING,
                             showStop = true
@@ -88,7 +93,7 @@ class VoxPilotAgentController(
                     }
                     vs.isListening || _backgroundModeEnabled.value -> {
                         service.updateLiveHud(
-                            title = if (_backgroundModeEnabled.value) "VoxPilot • Background Ready" else "VoxPilot • Listening",
+                            title = if (_backgroundModeEnabled.value) "Vox • Background Ready" else "Vox • Listening",
                             subtitle = if (vs.isContinuousMode) "Hands-free + Smart Filter ON" else "Speak a command...",
                             tone = HudTone.LISTENING,
                             showStop = true
@@ -127,7 +132,7 @@ class VoxPilotAgentController(
             VoiceControlForegroundService.start(appContext)
             voiceEngine.startListening(continuous = true, localeTag = prefs.voiceLocale)
             DeviceControlAccessibilityService.instance?.updateLiveHud(
-                title = "VoxPilot • Background Active",
+                title = "Vox • Background Active",
                 subtitle = "You can close the app & speak commands",
                 tone = HudTone.LISTENING,
                 showStop = true
@@ -160,7 +165,11 @@ class VoxPilotAgentController(
         val text = rawText.trim()
         if (text.isEmpty()) return
 
-        activeCommandJob?.cancel()
+        if (activeCommandJob?.isActive == true) {
+            _liveStepText.value = "Still working — tap Stop to cancel."
+            return
+        }
+
         activeCommandJob = scope.launch {
             val prefs = repository.preferencesFlow.first()
             val provider = repository.getActiveProviderSync()
@@ -209,9 +218,15 @@ class VoxPilotAgentController(
             }
 
             _isProcessing.value = true
+            val continueListening = _backgroundModeEnabled.value ||
+                voiceState.value.isContinuousMode ||
+                fromVoice
+            if (continueListening) {
+                voiceEngine.pauseListeningForCommand()
+            }
             _liveStepText.value = "Understanding: \"$processedText\""
             DeviceControlAccessibilityService.instance?.updateLiveHud(
-                title = "VoxPilot • Thinking",
+                title = "Vox • Thinking",
                 subtitle = "\"$processedText\"",
                 tone = HudTone.THINKING,
                 showStop = true
@@ -228,7 +243,9 @@ class VoxPilotAgentController(
                 val disabledNames = apps.filter { it.packageName in disabled }
                     .map { it.appName }
 
-                val snapshot = DeviceControlAccessibilityService.instance?.captureScreenSnapshot(disabled)
+                val snapshot = withContext(Dispatchers.Default) {
+                    DeviceControlAccessibilityService.instance?.captureScreenSnapshot(disabled)
+                }
                 val deviceContext = DeviceUiContext(
                     foregroundPackage = snapshot?.packageName,
                     foregroundAppProtected = snapshot?.isProtected == true,
@@ -239,10 +256,13 @@ class VoxPilotAgentController(
 
                 val systemPrompt = AiPromptBuilder.buildSystemPrompt(
                     smartConversationFilter = prefs.smartConversationFilter,
-                    deviceContext = deviceContext
+                    deviceContext = deviceContext,
+                    userText = processedText
                 )
 
-                val result = aiClient.evaluateCommand(provider, processedText, systemPrompt)
+                val result = withTimeoutOrNull(150_000L) {
+                    aiClient.evaluateCommand(provider, processedText, systemPrompt)
+                } ?: Result.failure(IllegalStateException("AI request timed out. Please try again."))
                 result.onSuccess { decision ->
                     when (decision.intent) {
                         AiIntentType.IGNORE_CONVERSATION -> {
@@ -310,7 +330,7 @@ class VoxPilotAgentController(
                                     stepsSummary = emptyList(),
                                     providerLabel = providerLabel
                                 )
-                                updateHudIdleOrRestore("VoxPilot", msg, HudTone.SUCCESS, 2500L)
+                                updateHudIdleOrRestore("Vox", msg, HudTone.SUCCESS, 2500L)
                                 if (prefs.speakResponses) voiceEngine.speak(msg)
                             } else if (prefs.confirmBeforeAction && !_backgroundModeEnabled.value) {
                                 _pendingConfirmation.value = PendingCommandConfirmation(
@@ -353,6 +373,16 @@ class VoxPilotAgentController(
             } finally {
                 _isProcessing.value = false
                 _liveStepText.value = ""
+                if (continueListening &&
+                    (_backgroundModeEnabled.value || voiceState.value.isContinuousMode) &&
+                    _pendingConfirmation.value == null
+                ) {
+                    val latestPrefs = repository.preferencesFlow.first()
+                    voiceEngine.resumeListeningAfterCommand(
+                        localeTag = latestPrefs.voiceLocale,
+                        continuous = true
+                    )
+                }
             }
         }
     }
@@ -414,78 +444,189 @@ class VoxPilotAgentController(
         speakResponses: Boolean
     ) {
         val executedMessages = mutableListOf<String>()
+        val displaySteps = mutableListOf<String>()
         var currentDecision = initialDecision
         var finalOutcome = CommandOutcome.EXECUTED
         var finalReason = initialDecision.reason
         var spoken = initialDecision.spokenReply
 
-        val maxRounds = 8
+        val startedAt = SystemClock.elapsedRealtime()
+        val maxRounds = 12
+        var lastActionSignature: String? = null
+        var lastObservedPackage: String? = null
+        var repeatCount = 0
+
+        fun recordModel(message: String) {
+            val trimmed = message.trim()
+            if (trimmed.isNotEmpty()) executedMessages.add(trimmed.take(1600))
+        }
+
+        fun record(message: String) {
+            val trimmed = message.trim()
+            if (trimmed.isEmpty()) return
+            recordModel(trimmed)
+            displaySteps.add(trimmed.lineSequence().firstOrNull().orEmpty().take(180))
+        }
+
         for (round in 1..maxRounds) {
+            if (SystemClock.elapsedRealtime() - startedAt > MAX_COMMAND_MS) {
+                finalOutcome = CommandOutcome.ERROR
+                finalReason = "Stopped after ${MAX_COMMAND_MS / 1000}s to avoid an infinite loop."
+                break
+            }
+
             val disabled = repository.getDisabledPackagesSync()
+            val previousPackage = DeviceControlAccessibilityService.foregroundPackage.value
+            var webActionsThisRound = 0
+            var deviceActionsThisRound = 0
+            var shouldStop = false
 
             for ((idx, step) in currentDecision.actions.withIndex()) {
-                if (idx > 0) delay(420)
-                val stepLabel = "Round $round: ${step.type.lowercase().replace('_', ' ')} ${step.target}".trim()
+                val type = step.type.uppercase()
+                val stepLabel = "Round $round: ${type.lowercase().replace('_', ' ')} ${step.target}".trim()
                 _liveStepText.value = stepLabel
                 DeviceControlAccessibilityService.instance?.updateLiveHud(
-                    title = "VoxPilot • Executing",
+                    title = "Vox • Executing",
                     subtitle = stepLabel,
                     tone = HudTone.EXECUTING,
                     showStop = true
                 )
 
-                when (val res = executor.executeStep(step, apps, disabled)) {
-                    is ExecutionStepResult.Success -> {
-                        executedMessages.add(res.description)
+                when (type) {
+                    "WEB_SEARCH" -> {
+                        webActionsThisRound++
+                        _liveStepText.value = "Searching the web: ${step.target}"
+                        val result = webTools.search(step.target.ifBlank { step.value })
+                        result.onSuccess {
+                            recordModel(it.formatForModel())
+                            displaySteps.add("Searched the web: ${step.target.take(90)}")
+                        }.onFailure {
+                            recordModel("Web search failed: ${it.localizedMessage ?: "unknown error"}")
+                            displaySteps.add("Web search failed")
+                        }
+                        continue
                     }
+
+                    "FETCH_URL" -> {
+                        webActionsThisRound++
+                        _liveStepText.value = "Reading: ${step.target}"
+                        val result = webTools.fetchPage(step.target)
+                        result.onSuccess {
+                            recordModel("PAGE CONTENT (${step.target}):\n${it.take(2500)}")
+                            displaySteps.add("Read page: ${step.target.take(90)}")
+                        }.onFailure { fetchError ->
+                            val fallbackQuery = step.value.ifBlank { step.target }
+                            val fallback = webTools.search(fallbackQuery)
+                            fallback.onSuccess { searchResult ->
+                                recordModel(
+                                    "Page fetch failed: ${fetchError.localizedMessage}. " +
+                                        "Search results instead:\n${searchResult.formatForModel(3)}"
+                                )
+                                displaySteps.add("Page read failed — searched instead")
+                            }.onFailure {
+                                recordModel("Page fetch failed: ${fetchError.localizedMessage ?: "unknown error"}")
+                                displaySteps.add("Page read failed")
+                            }
+                        }
+                        continue
+                    }
+
+                    "VERIFY" -> {
+                        webActionsThisRound++
+                        _liveStepText.value = "Verifying: ${step.target}"
+                        val result = webTools.verifyClaim(step.target.ifBlank { step.value })
+                        result.onSuccess {
+                            recordModel(it)
+                            displaySteps.add("Verified: ${step.target.take(90)}")
+                        }.onFailure {
+                            recordModel("Verification failed: ${it.localizedMessage ?: "unknown error"}")
+                            displaySteps.add("Verification failed")
+                        }
+                        continue
+                    }
+                }
+
+                deviceActionsThisRound++
+                if (deviceActionsThisRound > 1) delay(140)
+
+                when (val res = executor.executeStep(step, apps, disabled)) {
+                    is ExecutionStepResult.Success -> record(res.description)
                     is ExecutionStepResult.BlockedByShield -> {
                         finalOutcome = CommandOutcome.BLOCKED_APP
                         finalReason = res.reason
                         spoken = res.reason
-                        executedMessages.add("BLOCKED: ${res.reason}")
-                        currentDecision = currentDecision.copy(isTaskComplete = true)
-                        break
+                        record("BLOCKED: ${res.reason}")
+                        shouldStop = true
                     }
                     is ExecutionStepResult.NeedsAccessibility -> {
                         finalOutcome = CommandOutcome.ERROR
                         finalReason = res.reason
                         spoken = res.reason
-                        executedMessages.add("Needs Accessibility: ${res.reason}")
-                        currentDecision = currentDecision.copy(isTaskComplete = true)
-                        break
+                        record("Needs Accessibility: ${res.reason}")
+                        shouldStop = true
                     }
                     is ExecutionStepResult.Failed -> {
                         finalOutcome = CommandOutcome.ERROR
                         finalReason = res.reason
                         spoken = res.reason
-                        executedMessages.add("Failed: ${res.reason}")
-                        currentDecision = currentDecision.copy(isTaskComplete = true)
-                        break
+                        record("Failed: ${res.reason}")
+                        shouldStop = true
                     }
                 }
+                if (shouldStop) break
             }
 
-            if (currentDecision.isTaskComplete || finalOutcome != CommandOutcome.EXECUTED || round == maxRounds) {
-                break
+            if (shouldStop || finalOutcome != CommandOutcome.EXECUTED) break
+
+            val webOnlyRound = webActionsThisRound > 0 && deviceActionsThisRound == 0
+            if (currentDecision.isTaskComplete && !webOnlyRound) break
+            if (currentDecision.isTaskComplete && webOnlyRound) {
+                // Give the model one turn to read the fresh web evidence and answer.
+                currentDecision = currentDecision.copy(isTaskComplete = false)
+            }
+            if (round == maxRounds) break
+
+            if (deviceActionsThisRound > 0) {
+                val screenChanging = currentDecision.actions.any {
+                    it.type.uppercase() in SCREEN_CHANGING_ACTIONS
+                }
+                awaitUiSettled(previousPackage, if (screenChanging) 2200L else 500L)
             }
 
-            // Observe updated screen before planning next human-like step
             _liveStepText.value = "Observing screen for next step..."
             DeviceControlAccessibilityService.instance?.updateLiveHud(
-                title = "VoxPilot • Observing",
+                title = "Vox • Observing",
                 subtitle = "Planning step ${round + 1}...",
                 tone = HudTone.THINKING,
                 showStop = true
             )
-            delay(750)
 
             val refreshedDisabled = repository.getDisabledPackagesSync()
-            val snapshot = DeviceControlAccessibilityService.instance?.captureScreenSnapshot(refreshedDisabled)
+            val snapshot = withContext(Dispatchers.Default) {
+                DeviceControlAccessibilityService.instance?.captureScreenSnapshot(refreshedDisabled)
+            }
             if (snapshot?.isProtected == true) {
                 finalOutcome = CommandOutcome.BLOCKED_APP
                 finalReason = "App Shield blocked reading or continuing inside ${snapshot.packageName}"
                 spoken = finalReason
-                executedMessages.add("BLOCKED: $finalReason")
+                record("BLOCKED: $finalReason")
+                break
+            }
+
+            val signature = currentDecision.actions.joinToString("|") {
+                "${it.type.uppercase()}:${it.target}:${it.value}:${it.strokes.size}"
+            }
+            val observedPackage = snapshot?.packageName
+            if (signature == lastActionSignature && observedPackage == lastObservedPackage) {
+                repeatCount++
+            } else {
+                repeatCount = 0
+            }
+            lastActionSignature = signature
+            lastObservedPackage = observedPackage
+            if (repeatCount >= 2) {
+                finalReason = "Stopped because the screen did not change after repeating the same actions."
+                spoken = finalReason
                 break
             }
 
@@ -500,14 +641,17 @@ class VoxPilotAgentController(
                 screenSummary = snapshot?.summary.orEmpty(),
                 allowedAppsList = allowedApps,
                 disabledAppNames = disabledNames,
-                completedStepsSoFar = executedMessages.toList()
+                completedStepsSoFar = executedMessages.takeLast(6)
             )
             val nextPrompt = AiPromptBuilder.buildSystemPrompt(
                 smartConversationFilter = false,
-                deviceContext = nextContext
+                deviceContext = nextContext,
+                userText = userCommandText
             )
 
-            val nextRes = aiClient.evaluateCommand(provider, userCommandText, nextPrompt)
+            val nextRes = withTimeoutOrNull(150_000L) {
+                aiClient.evaluateCommand(provider, userCommandText, nextPrompt)
+            } ?: Result.failure(IllegalStateException("AI request timed out. Please try again."))
             val nextDecision = nextRes.getOrElse { err ->
                 finalOutcome = CommandOutcome.ERROR
                 finalReason = err.localizedMessage ?: "Multi-step planning failed"
@@ -520,11 +664,11 @@ class VoxPilotAgentController(
             if (nextDecision.actions.isEmpty()) break
         }
 
-        val detail = executedMessages.joinToString("\n").ifBlank { "Completed" }
+        val detail = displaySteps.joinToString("\n").ifBlank { "Completed" }
         repository.logCommand(
             transcript = originalTranscript,
             outcome = finalOutcome,
-            summary = finalReason.ifBlank { executedMessages.lastOrNull().orEmpty() },
+            summary = finalReason.ifBlank { displaySteps.lastOrNull().orEmpty() },
             actionsDetail = detail,
             providerLabel = providerLabel
         )
@@ -533,7 +677,7 @@ class VoxPilotAgentController(
             outcome = finalOutcome,
             reason = finalReason,
             spokenReply = spoken,
-            stepsSummary = executedMessages,
+            stepsSummary = displaySteps,
             providerLabel = providerLabel
         )
 
@@ -543,14 +687,26 @@ class VoxPilotAgentController(
             else -> HudTone.THINKING
         }
         updateHudIdleOrRestore(
-            title = if (finalOutcome == CommandOutcome.EXECUTED) "VoxPilot • Done" else "VoxPilot • Stopped",
-            subtitle = executedMessages.lastOrNull() ?: finalReason,
+            title = if (finalOutcome == CommandOutcome.EXECUTED) "Vox • Done" else "Vox • Stopped",
+            subtitle = displaySteps.lastOrNull() ?: finalReason,
             tone = hudTone,
             durationMs = 2600L
         )
 
         if (speakResponses && spoken.isNotBlank()) {
             voiceEngine.speak(spoken)
+        }
+    }
+
+    private suspend fun awaitUiSettled(previousPackage: String?, timeoutMs: Long) {
+        val start = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - start < timeoutMs) {
+            delay(120)
+            val currentPackage = DeviceControlAccessibilityService.foregroundPackage.value
+            if (previousPackage == null || currentPackage != previousPackage) {
+                delay(160)
+                return
+            }
         }
     }
 
@@ -562,7 +718,7 @@ class VoxPilotAgentController(
                 delay(durationMs)
                 if (!_isProcessing.value && (_backgroundModeEnabled.value || voiceState.value.isListening)) {
                     service.updateLiveHud(
-                        title = "VoxPilot • Background Ready",
+                        title = "Vox • Background Ready",
                         subtitle = "Listening for commands...",
                         tone = HudTone.LISTENING,
                         showStop = true
@@ -591,5 +747,18 @@ class VoxPilotAgentController(
             return remainder.ifBlank { null }
         }
         return null
+    }
+
+    private companion object {
+        const val MAX_COMMAND_MS = 180_000L
+        val SCREEN_CHANGING_ACTIONS = setOf(
+            "LAUNCH_APP",
+            "CLOSE_APP",
+            "OPEN_URL",
+            "OPEN_SETTINGS",
+            "DIAL_NUMBER",
+            "GLOBAL_ACTION",
+            "SET_ALARM"
+        )
     }
 }
