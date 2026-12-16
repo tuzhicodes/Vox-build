@@ -123,7 +123,6 @@ fun VoxPilotAppShell(viewModel: MainViewModel = viewModel()) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
     val isProcessing by viewModel.isProcessing.collectAsStateWithLifecycle()
-    val liveStepText by viewModel.liveStepText.collectAsStateWithLifecycle()
     val backgroundModeEnabled by viewModel.backgroundModeEnabled.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val lastFeedback by viewModel.lastFeedback.collectAsStateWithLifecycle()
@@ -286,7 +285,6 @@ fun VoxPilotAppShell(viewModel: MainViewModel = viewModel()) {
                                 disabledCount = disabledPackages.size,
                                 isAccessibilityEnabled = isAccessibilityEnabled,
                                 isProcessing = isProcessing,
-                                liveStepText = liveStepText,
                                 backgroundModeEnabled = backgroundModeEnabled,
                                 voiceState = voiceState,
                                 preferences = preferences,
@@ -302,8 +300,8 @@ fun VoxPilotAppShell(viewModel: MainViewModel = viewModel()) {
                                 onToggleRequireWakeWord = { viewModel.setRequireWakeWord(it) },
                                 onUpdateWakeWord = { viewModel.setWakeWord(it) },
                                 onToggleConfirmBeforeAction = { viewModel.setConfirmBeforeAction(it) },
-                                onToggleSpeakResponses = { viewModel.setSpeakResponses(it) },
-                                onChangeVoiceLocale = { viewModel.setVoiceLocale(it) }
+                                onChangeVoiceLocale = { viewModel.setVoiceLocale(it) },
+                                onClearMemory = { viewModel.clearAiMemory() }
                             )
                         }
                         composable(ROUTE_PROVIDERS) {

@@ -5,7 +5,8 @@ object AiPromptBuilder {
     fun buildSystemPrompt(
         smartConversationFilter: Boolean,
         deviceContext: DeviceUiContext,
-        userText: String = ""
+        userText: String = "",
+        memory: String = ""
     ): String {
         val query = userText.lowercase()
         val allowedAppsFormatted = deviceContext.allowedAppsList
@@ -42,6 +43,18 @@ object AiPromptBuilder {
             }
         }
 
+        val memoryBlock = if (memory.isNotBlank()) {
+            val recentMemory = memory.lineSequence()
+                .filter { it.isNotBlank() }
+                .toList()
+                .takeLast(24)
+                .joinToString("\n")
+                .takeLast(4000)
+            "\nLONG-TERM MEMORY (from earlier conversations; use only when relevant):\n$recentMemory\n"
+        } else {
+            ""
+        }
+
         val historyBlock = if (deviceContext.completedStepsSoFar.isNotEmpty()) {
             val history = deviceContext.completedStepsSoFar
                 .takeLast(6)
@@ -70,6 +83,9 @@ object AiPromptBuilder {
         return """
         You are Vox, a fast and obedient Android device-control agent.
         The user may speak English, Hindi, or Hinglish. Understand all three.
+        REPLY LANGUAGE: Reply in exactly the language the user used. English input -> English reply.
+        Hindi input -> Hindi reply. Hinglish input -> natural Hinglish reply. If unclear, use English.
+        The app interface is always English. Never answer in a different language unless the user asks.
 
         $conversationRule
 
@@ -85,6 +101,7 @@ object AiPromptBuilder {
         3. CURRENT DEVICE CONTEXT:
         Foreground: $foregroundInfo
         $disabledNote
+        $memoryBlock
         $historyBlock
 
         Allowed apps (name -> package):
@@ -120,16 +137,26 @@ object AiPromptBuilder {
         - Never invent facts or URLs. Cite the source URLs in spokenReply/reason when using web evidence.
         - Use OPEN_URL only when the user wants the browser opened.
 
-        6. RESPONSE FORMAT (STRICT JSON ONLY — NO MARKDOWN, NO EXTRA TEXT):
+        6. APP-SPECIFIC SKILLS:
+        - Instagram: for "my profile"/"meri profile", open the bottom-right Profile tab, then verify the username at the top. Never tap a reel/feed author's username.
+        - YouTube: for the user's account, use the top-right avatar, not a channel name in the feed.
+        - WhatsApp: use the search bar, then open the matching chat. Do not open Status by mistake.
+        - Chrome: the address/search field is at the top; tap it before typing.
+        - Settings: prefer OPEN_SETTINGS with the correct panel.
+        - Prefer visible UI labels from the current screen. Use TAP_AT only when no reliable label exists.
+        - For drawing, games, or coding tasks, execute one precise step at a time and check the result before continuing.
+
+        7. RESPONSE FORMAT (STRICT JSON ONLY — NO MARKDOWN, NO EXTRA TEXT):
         {
           "intent": "COMMAND" | "IGNORE_CONVERSATION" | "CLARIFY",
           "reason": "short reason",
-          "spokenReply": "brief friendly response",
+          "spokenReply": "short natural reply shown as an on-screen subtitle",
           "isTaskComplete": true | false,
           "actions": [
             { "type": "ACTION_TYPE", "target": "...", "value": "...", "strokes": [[[x1,y1],[x2,y2]]] }
           ]
         }
+        The app never speaks aloud. Put every user-facing answer in "spokenReply"; it appears as text on screen.
         Always include "isTaskComplete".
         """.trimIndent()
     }

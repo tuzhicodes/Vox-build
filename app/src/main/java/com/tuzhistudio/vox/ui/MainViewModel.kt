@@ -171,6 +171,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.clearLogs() }
     }
 
+    fun clearAiMemory() {
+        viewModelScope.launch { repository.clearAiMemory() }
+    }
+
     fun setSmartFilter(enabled: Boolean) {
         viewModelScope.launch { repository.updateSmartFilter(enabled) }
     }

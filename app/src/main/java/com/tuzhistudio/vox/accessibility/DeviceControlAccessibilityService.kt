@@ -297,12 +297,13 @@ class DeviceControlAccessibilityService : AccessibilityService() {
         }
         val p1 = normToPixels(x1Norm, y1Norm)
         val p2 = normToPixels(x2Norm, y2Norm)
-        hudOverlay?.showStrokeTrail(listOf(p1, p2))
+        val safeDuration = durationMs.coerceIn(120L, 2000L)
+        hudOverlay?.showStrokeTrail(listOf(p1, p2), safeDuration)
         val path = Path().apply {
             moveTo(p1.first, p1.second)
             lineTo(p2.first, p2.second)
         }
-        val ok = dispatchStrokePath(path, durationMs.coerceIn(120L, 2000L))
+        val ok = dispatchStrokePath(path, safeDuration)
         return if (ok) {
             ServiceActionResult.Success(label ?: "Swiped screen")
         } else {
@@ -324,7 +325,8 @@ class DeviceControlAccessibilityService : AccessibilityService() {
             if (stroke.size < 2) continue
 
             val pixelPoints = stroke.map { (xn, yn) -> normToPixels(xn, yn) }
-            hudOverlay?.showStrokeTrail(pixelPoints)
+            val duration = (pixelPoints.size * 32L).coerceIn(280L, 1600L)
+            hudOverlay?.showStrokeTrail(pixelPoints, duration)
 
             val path = Path().apply {
                 moveTo(pixelPoints.first().first, pixelPoints.first().second)
@@ -332,7 +334,6 @@ class DeviceControlAccessibilityService : AccessibilityService() {
                     lineTo(pixelPoints[i].first, pixelPoints[i].second)
                 }
             }
-            val duration = (pixelPoints.size * 32L).coerceIn(280L, 1600L)
             val ok = dispatchStrokePath(path, duration)
             if (!ok) {
                 return ServiceActionResult.Failed("Drawing interrupted at stroke ${index + 1}")
@@ -361,7 +362,7 @@ class DeviceControlAccessibilityService : AccessibilityService() {
         // Swipe up the frontmost task card like a human closing an app
         val p1 = normToPixels(500f, 620f)
         val p2 = normToPixels(500f, 110f)
-        hudOverlay?.showStrokeTrail(listOf(p1, p2))
+        hudOverlay?.showStrokeTrail(listOf(p1, p2), 280L)
         val path = Path().apply {
             moveTo(p1.first, p1.second)
             lineTo(p2.first, p2.second)

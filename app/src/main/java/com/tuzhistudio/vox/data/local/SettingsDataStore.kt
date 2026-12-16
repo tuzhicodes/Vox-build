@@ -21,7 +21,8 @@ data class AssistantPreferences(
     val confirmBeforeAction: Boolean = false,
     val speakResponses: Boolean = false,
     val continuousHandsFree: Boolean = false,
-    val voiceLocale: String = "en-IN"
+    val voiceLocale: String = "en-IN",
+    val aiMemory: String = ""
 )
 
 class SettingsDataStore(private val context: Context) {
@@ -34,6 +35,7 @@ class SettingsDataStore(private val context: Context) {
         val SPEAK_RESPONSES = booleanPreferencesKey("speak_responses")
         val CONTINUOUS_HANDS_FREE = booleanPreferencesKey("continuous_hands_free")
         val VOICE_LOCALE = stringPreferencesKey("voice_locale")
+        val AI_MEMORY = stringPreferencesKey("ai_memory")
     }
 
     val preferencesFlow: Flow<AssistantPreferences> = context.voxPilotPrefs.data.map { prefs ->
@@ -44,7 +46,8 @@ class SettingsDataStore(private val context: Context) {
             confirmBeforeAction = prefs[Keys.CONFIRM_BEFORE_ACTION] ?: false,
             speakResponses = prefs[Keys.SPEAK_RESPONSES] ?: false,
             continuousHandsFree = prefs[Keys.CONTINUOUS_HANDS_FREE] ?: false,
-            voiceLocale = prefs[Keys.VOICE_LOCALE] ?: "en-IN"
+            voiceLocale = prefs[Keys.VOICE_LOCALE] ?: "en-IN",
+            aiMemory = prefs[Keys.AI_MEMORY].orEmpty()
         )
     }
 
@@ -75,5 +78,21 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setVoiceLocale(locale: String) {
         context.voxPilotPrefs.edit { it[Keys.VOICE_LOCALE] = locale }
+    }
+
+    suspend fun appendAiMemory(entry: String) {
+        val clean = entry.trim().replace('\n', ' ').take(500)
+        if (clean.isEmpty()) return
+        context.voxPilotPrefs.edit { prefs ->
+            val lines = buildList {
+                addAll(prefs[Keys.AI_MEMORY].orEmpty().lineSequence().filter { it.isNotBlank() }.toList())
+                add(clean)
+            }
+            prefs[Keys.AI_MEMORY] = lines.takeLast(60).joinToString("\n").takeLast(9000)
+        }
+    }
+
+    suspend fun clearAiMemory() {
+        context.voxPilotPrefs.edit { it.remove(Keys.AI_MEMORY) }
     }
 }

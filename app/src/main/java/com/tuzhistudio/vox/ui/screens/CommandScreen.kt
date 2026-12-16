@@ -45,7 +45,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
@@ -120,7 +119,6 @@ fun CommandScreen(
     disabledCount: Int,
     isAccessibilityEnabled: Boolean,
     isProcessing: Boolean,
-    liveStepText: String,
     backgroundModeEnabled: Boolean,
     voiceState: VoiceUiState,
     preferences: AssistantPreferences,
@@ -136,8 +134,8 @@ fun CommandScreen(
     onToggleRequireWakeWord: (Boolean) -> Unit,
     onUpdateWakeWord: (String) -> Unit,
     onToggleConfirmBeforeAction: (Boolean) -> Unit,
-    onToggleSpeakResponses: (Boolean) -> Unit,
-    onChangeVoiceLocale: (String) -> Unit
+    onChangeVoiceLocale: (String) -> Unit,
+    onClearMemory: () -> Unit
 ) {
     var commandText by remember { mutableStateOf("") }
     var showWakeWordDialog by remember { mutableStateOf(false) }
@@ -199,7 +197,6 @@ fun CommandScreen(
                 VoiceCommandOrbCard(
                     voiceState = voiceState,
                     isProcessing = isProcessing,
-                    liveStepText = liveStepText,
                     preferences = preferences,
                     onTapMic = onTapMic,
                     onStopAll = onStopAll
@@ -282,8 +279,20 @@ fun CommandScreen(
                     onToggleRequireWakeWord = onToggleRequireWakeWord,
                     onEditWakeWord = { showWakeWordDialog = true },
                     onToggleConfirmBeforeAction = onToggleConfirmBeforeAction,
-                    onToggleSpeakResponses = onToggleSpeakResponses,
                     onChangeVoiceLocale = onChangeVoiceLocale
+                )
+            }
+        }
+
+        item(key = "ai_memory", contentType = "memory") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                MemoryCard(
+                    memory = preferences.aiMemory,
+                    onClearMemory = onClearMemory
                 )
             }
         }
@@ -562,7 +571,6 @@ private fun HeroStatusCard(
 private fun VoiceCommandOrbCard(
     voiceState: VoiceUiState,
     isProcessing: Boolean,
-    liveStepText: String,
     preferences: AssistantPreferences,
     onTapMic: (continuous: Boolean) -> Unit,
     onStopAll: () -> Unit
@@ -691,15 +699,13 @@ private fun VoiceCommandOrbCard(
             }
 
             val statusLabel = when {
-                isProcessing && liveStepText.isNotBlank() -> liveStepText
-                isProcessing -> "Analyzing intent & executing..."
-                voiceState.isSpeaking -> "Speaking reply..."
+                isProcessing -> "Working on it..."
                 voiceState.isListening && voiceState.partialTranscript.isNotBlank() ->
                     "\"${voiceState.partialTranscript}\""
                 voiceState.isListening && voiceState.isContinuousMode ->
-                    "Hands-free listening active (Smart Filter ON)"
-                voiceState.isListening -> "Listening for your command..."
-                else -> "Tap mic to speak a command"
+                    "Listening — AI replies appear as subtitles"
+                voiceState.isListening -> "Listening..."
+                else -> "Speak or type. AI replies appear as subtitles."
             }
 
             AnimatedContent(
@@ -892,30 +898,20 @@ private fun LastDecisionCard(feedback: LastCommandFeedback) {
                 )
             }
 
+            val aiReply = feedback.spokenReply.ifBlank {
+                feedback.reason.ifBlank { "Done." }
+            }
             Text(
-                text = "Heard: \"${feedback.transcript}\"",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                text = aiReply,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold
             )
 
-            if (feedback.reason.isNotBlank()) {
-                Text(
-                    text = feedback.reason,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (feedback.stepsSummary.isNotEmpty()) {
-                feedback.stepsSummary.forEach { step ->
-                    Text(
-                        text = "• $step",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
+            Text(
+                text = "You: \"${feedback.transcript}\"",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -928,7 +924,6 @@ private fun VoiceGuardsCard(
     onToggleRequireWakeWord: (Boolean) -> Unit,
     onEditWakeWord: () -> Unit,
     onToggleConfirmBeforeAction: (Boolean) -> Unit,
-    onToggleSpeakResponses: (Boolean) -> Unit,
     onChangeVoiceLocale: (String) -> Unit
 ) {
     val chipColors = FilterChipDefaults.filterChipColors(
@@ -1021,19 +1016,19 @@ private fun VoiceGuardsCard(
                 )
 
                 FilterChip(
-                    selected = preferences.speakResponses,
-                    onClick = { onToggleSpeakResponses(!preferences.speakResponses) },
+                    selected = true,
+                    onClick = {},
                     border = null,
                     colors = chipColors,
-                    label = { Text("Voice Replies") },
+                    label = { Text("Subtitle Replies") },
                     leadingIcon = {
                         Icon(
-                            Icons.AutoMirrored.Filled.VolumeUp,
+                            Icons.Default.CheckCircle,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    modifier = Modifier.testTag("toggle_speak_responses")
+                    modifier = Modifier.testTag("subtitle_replies_enabled")
                 )
             }
 
@@ -1059,6 +1054,57 @@ private fun VoiceGuardsCard(
                         label = { Text(label) }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryCard(
+    memory: String,
+    onClearMemory: () -> Unit
+) {
+    val noteCount = memory.lineSequence().count { it.isNotBlank() }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ModelTraining,
+                contentDescription = "AI memory",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "AI Memory",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (noteCount == 0) {
+                        "No saved memory yet. Vox remembers useful past commands automatically."
+                    } else {
+                        "$noteCount saved memories. Vox uses them for context."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(
+                onClick = onClearMemory,
+                enabled = memory.isNotBlank(),
+                modifier = Modifier.testTag("clear_ai_memory_button")
+            ) {
+                Text("Clear")
             }
         }
     }

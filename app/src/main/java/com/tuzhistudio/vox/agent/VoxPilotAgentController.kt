@@ -60,6 +60,9 @@ class VoxPilotAgentController(
     private val _backgroundModeEnabled = MutableStateFlow(false)
     val backgroundModeEnabled: StateFlow<Boolean> = _backgroundModeEnabled.asStateFlow()
 
+    private val _sessionActive = MutableStateFlow(false)
+    val sessionActive: StateFlow<Boolean> = _sessionActive.asStateFlow()
+
     private val _lastFeedback = MutableStateFlow<LastCommandFeedback?>(null)
     val lastFeedback: StateFlow<LastCommandFeedback?> = _lastFeedback.asStateFlow()
 
@@ -118,9 +121,10 @@ class VoxPilotAgentController(
         if (current.isListening || current.isContinuousMode) {
             stopAllActivity()
         } else {
+            _sessionActive.value = true
             scope.launch {
                 val prefs = repository.preferencesFlow.first()
-                voiceEngine.startListening(continuous = continuous, localeTag = prefs.voiceLocale)
+                voiceEngine.startListening(continuous = true, localeTag = prefs.voiceLocale)
             }
         }
     }
@@ -129,11 +133,12 @@ class VoxPilotAgentController(
         scope.launch {
             val prefs = repository.preferencesFlow.first()
             _backgroundModeEnabled.value = true
+            _sessionActive.value = true
             VoiceControlForegroundService.start(appContext)
             voiceEngine.startListening(continuous = true, localeTag = prefs.voiceLocale)
             DeviceControlAccessibilityService.instance?.updateLiveHud(
                 title = "Vox • Background Active",
-                subtitle = "You can close the app & speak commands",
+                subtitle = "Speak anytime. Tap the circle to stop.",
                 tone = HudTone.LISTENING,
                 showStop = true
             )
@@ -147,6 +152,7 @@ class VoxPilotAgentController(
     }
 
     fun stopAllActivity() {
+        _sessionActive.value = false
         activeCommandJob?.cancel()
         activeCommandJob = null
         _isProcessing.value = false
@@ -165,8 +171,16 @@ class VoxPilotAgentController(
         val text = rawText.trim()
         if (text.isEmpty()) return
 
+        _sessionActive.value = true
+
         if (activeCommandJob?.isActive == true) {
-            _liveStepText.value = "Still working — tap Stop to cancel."
+            DeviceControlAccessibilityService.instance?.updateLiveHud(
+                title = "Vox",
+                subtitle = "A task is already running. Tap the circle to stop.",
+                tone = HudTone.IDLE,
+                showStop = true,
+                autoHideMs = 5000L
+            )
             return
         }
 
@@ -257,7 +271,8 @@ class VoxPilotAgentController(
                 val systemPrompt = AiPromptBuilder.buildSystemPrompt(
                     smartConversationFilter = prefs.smartConversationFilter,
                     deviceContext = deviceContext,
-                    userText = processedText
+                    userText = processedText,
+                    memory = prefs.aiMemory
                 )
 
                 val result = withTimeoutOrNull(150_000L) {
@@ -306,8 +321,7 @@ class VoxPilotAgentController(
                                 stepsSummary = emptyList(),
                                 providerLabel = providerLabel
                             )
-                            updateHudIdleOrRestore("Clarification", reply, HudTone.THINKING, 3000L)
-                            if (prefs.speakResponses) voiceEngine.speak(reply)
+                            updateHudIdleOrRestore("Vox", reply, HudTone.THINKING, 12000L)
                         }
 
                         AiIntentType.COMMAND -> {
@@ -330,8 +344,7 @@ class VoxPilotAgentController(
                                     stepsSummary = emptyList(),
                                     providerLabel = providerLabel
                                 )
-                                updateHudIdleOrRestore("Vox", msg, HudTone.SUCCESS, 2500L)
-                                if (prefs.speakResponses) voiceEngine.speak(msg)
+                                updateHudIdleOrRestore("Vox", msg, HudTone.SUCCESS, 12000L)
                             } else if (prefs.confirmBeforeAction && !_backgroundModeEnabled.value) {
                                 _pendingConfirmation.value = PendingCommandConfirmation(
                                     transcript = text,
@@ -346,7 +359,7 @@ class VoxPilotAgentController(
                                     provider = provider,
                                     providerLabel = providerLabel,
                                     apps = apps,
-                                    speakResponses = prefs.speakResponses
+                                    memory = prefs.aiMemory
                                 )
                             }
                         }
@@ -373,10 +386,7 @@ class VoxPilotAgentController(
             } finally {
                 _isProcessing.value = false
                 _liveStepText.value = ""
-                if (continueListening &&
-                    (_backgroundModeEnabled.value || voiceState.value.isContinuousMode) &&
-                    _pendingConfirmation.value == null
-                ) {
+                if (continueListening && _sessionActive.value && _pendingConfirmation.value == null) {
                     val latestPrefs = repository.preferencesFlow.first()
                     voiceEngine.resumeListeningAfterCommand(
                         localeTag = latestPrefs.voiceLocale,
@@ -392,8 +402,8 @@ class VoxPilotAgentController(
         _pendingConfirmation.value = null
         activeCommandJob = scope.launch {
             _isProcessing.value = true
+            val prefs = repository.preferencesFlow.first()
             try {
-                val prefs = repository.preferencesFlow.first()
                 val provider = repository.getActiveProviderSync() ?: return@launch
                 val apps = _installedApps.value
                 runMultiStepAgentLoop(
@@ -403,11 +413,17 @@ class VoxPilotAgentController(
                     provider = provider,
                     providerLabel = pending.providerLabel,
                     apps = apps,
-                    speakResponses = prefs.speakResponses
+                    memory = prefs.aiMemory
                 )
             } finally {
                 _isProcessing.value = false
                 _liveStepText.value = ""
+                if (_sessionActive.value) {
+                    voiceEngine.resumeListeningAfterCommand(
+                        localeTag = prefs.voiceLocale,
+                        continuous = true
+                    )
+                }
             }
         }
     }
@@ -441,7 +457,7 @@ class VoxPilotAgentController(
         provider: com.tuzhistudio.vox.data.repository.AiProviderConfig,
         providerLabel: String,
         apps: List<InstalledAppInfo>,
-        speakResponses: Boolean
+        memory: String
     ) {
         val executedMessages = mutableListOf<String>()
         val displaySteps = mutableListOf<String>()
@@ -646,7 +662,8 @@ class VoxPilotAgentController(
             val nextPrompt = AiPromptBuilder.buildSystemPrompt(
                 smartConversationFilter = false,
                 deviceContext = nextContext,
-                userText = userCommandText
+                userText = userCommandText,
+                memory = memory
             )
 
             val nextRes = withTimeoutOrNull(150_000L) {
@@ -664,11 +681,18 @@ class VoxPilotAgentController(
             if (nextDecision.actions.isEmpty()) break
         }
 
+        val writtenReply = spoken.ifBlank {
+            if (finalOutcome == CommandOutcome.EXECUTED) {
+                "Done."
+            } else {
+                finalReason.ifBlank { displaySteps.lastOrNull().orEmpty() }
+            }
+        }
         val detail = displaySteps.joinToString("\n").ifBlank { "Completed" }
         repository.logCommand(
             transcript = originalTranscript,
             outcome = finalOutcome,
-            summary = finalReason.ifBlank { displaySteps.lastOrNull().orEmpty() },
+            summary = writtenReply,
             actionsDetail = detail,
             providerLabel = providerLabel
         )
@@ -676,7 +700,7 @@ class VoxPilotAgentController(
             transcript = originalTranscript,
             outcome = finalOutcome,
             reason = finalReason,
-            spokenReply = spoken,
+            spokenReply = writtenReply,
             stepsSummary = displaySteps,
             providerLabel = providerLabel
         )
@@ -687,15 +711,11 @@ class VoxPilotAgentController(
             else -> HudTone.THINKING
         }
         updateHudIdleOrRestore(
-            title = if (finalOutcome == CommandOutcome.EXECUTED) "Vox • Done" else "Vox • Stopped",
-            subtitle = displaySteps.lastOrNull() ?: finalReason,
+            title = "Vox",
+            subtitle = writtenReply,
             tone = hudTone,
-            durationMs = 2600L
+            durationMs = 12000L
         )
-
-        if (speakResponses && spoken.isNotBlank()) {
-            voiceEngine.speak(spoken)
-        }
     }
 
     private suspend fun awaitUiSettled(previousPackage: String?, timeoutMs: Long) {
@@ -712,17 +732,26 @@ class VoxPilotAgentController(
 
     private fun updateHudIdleOrRestore(title: String, subtitle: String, tone: HudTone, durationMs: Long) {
         val service = DeviceControlAccessibilityService.instance ?: return
-        if (_backgroundModeEnabled.value || voiceState.value.isContinuousMode) {
-            service.updateLiveHud(title, subtitle, tone, showStop = true, autoHideMs = null)
+        if (_sessionActive.value) {
+            service.updateLiveHud(title, subtitle, tone, showStop = true, autoHideMs = durationMs)
             scope.launch {
                 delay(durationMs)
-                if (!_isProcessing.value && (_backgroundModeEnabled.value || voiceState.value.isListening)) {
-                    service.updateLiveHud(
-                        title = "Vox • Background Ready",
-                        subtitle = "Listening for commands...",
-                        tone = HudTone.LISTENING,
-                        showStop = true
-                    )
+                if (!_isProcessing.value && _sessionActive.value) {
+                    if (voiceState.value.isListening) {
+                        service.updateLiveHud(
+                            title = "Vox",
+                            subtitle = "Listening...",
+                            tone = HudTone.LISTENING,
+                            showStop = true
+                        )
+                    } else {
+                        service.updateLiveHud(
+                            title = "Vox",
+                            subtitle = "Speak or type. Tap the circle to stop.",
+                            tone = HudTone.IDLE,
+                            showStop = true
+                        )
+                    }
                 }
             }
         } else {

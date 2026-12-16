@@ -133,10 +133,19 @@ class VoxPilotRepository(
                 providerLabel = providerLabel
             )
         )
+        if (outcome != CommandOutcome.IGNORED_CONVERSATION && summary.isNotBlank()) {
+            settingsDataStore.appendAiMemory(
+                "User: ${transcript.take(220)} | Vox: ${summary.take(280)} | ${outcome.name}"
+            )
+        }
     }
 
     suspend fun clearLogs() {
         commandLogDao.clearAll()
+    }
+
+    suspend fun clearAiMemory() {
+        settingsDataStore.clearAiMemory()
     }
 
     suspend fun updateSmartFilter(enabled: Boolean) = settingsDataStore.setSmartConversationFilter(enabled)
